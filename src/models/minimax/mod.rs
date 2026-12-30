@@ -24,6 +24,9 @@ impl MiniMaxGenerator {
         println!("   Model:       {}", self.route.descriptor.handle);
         println!("   Resolution:  {}x{} @ {:.1} fps ({} frames)", width, height, fps, frames);
         println!("   Audio:       Synchronized stereo AAC soundtrack (speech + score + ambient)");
+        if self.route.stream_blocks {
+            println!("   Memory:      Block streaming enabled (--stream-blocks)");
+        }
         println!("   Prompt:      \"{}\"", prompt);
 
         let mut tracker = ProgressTracker::new(steps, json_events);

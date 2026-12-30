@@ -127,6 +127,10 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub low_ram: bool,
 
+    /// Stream transformer blocks from disk during inference to reduce peak memory (MiniMax-H3)
+    #[arg(long)]
+    pub stream_blocks: bool,
+
     /// Stream JSON events to stdout for host GUI orchestration (e.g. AbstractFlow)
     #[arg(long)]
     pub json_events: bool,
@@ -253,6 +257,7 @@ async fn execute_generate(args: GenerateArgs) -> Result<()> {
         flow_shift: args.flow_shift,
         output_path: args.output,
         low_ram: args.low_ram,
+        stream_blocks: args.stream_blocks,
         json_events: args.json_events,
     };
 
@@ -263,7 +268,7 @@ async fn execute_generate(args: GenerateArgs) -> Result<()> {
             let gen = WanVideoGenerator::new(route);
             gen.generate(&req.prompt, &req.output_path, req.json_events)?;
         }
-        ModelFamily::Flux | ModelFamily::Flux2 | ModelFamily::ZImage | ModelFamily::Bonsai | ModelFamily::Ernie => {
+        ModelFamily::Flux | ModelFamily::Flux2 | ModelFamily::Flux3 | ModelFamily::ZImage | ModelFamily::Bonsai | ModelFamily::Ernie => {
             let gen = FluxImageGenerator::new(route);
             gen.generate(&req.prompt, &req.output_path, req.json_events)?;
         }

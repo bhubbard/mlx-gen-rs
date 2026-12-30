@@ -8,6 +8,7 @@ pub enum ModelFamily {
     Wan,
     Flux,
     Flux2,
+    Flux3,
     MiniMax,
     Qwen,
     ZImage,
@@ -44,7 +45,11 @@ pub struct ModelDescriptor {
 
 impl ModelDescriptor {
     pub fn matches(&self, query: &str) -> bool {
-        let q = query.trim().to_lowercase();
+        let identifying = ModelRegistry::identifying_name(query);
+        let q = identifying.trim().to_lowercase();
+        if q.is_empty() {
+            return false;
+        }
         if self.handle.to_lowercase() == q {
             return true;
         }
@@ -192,6 +197,110 @@ impl ModelRegistry {
                 supports_reference_images: true,
                 supports_audio: false,
             },
+            // FLUX.3 Image Klein (Distilled)
+            ModelDescriptor {
+                handle: "flux3-image-klein".to_string(),
+                aliases: vec![
+                    "flux3-klein".to_string(),
+                    "flux-3-image-klein".to_string(),
+                    "black-forest-labs/flux-3-image-klein".to_string(),
+                ],
+                family: ModelFamily::Flux3,
+                default_repo_id: "black-forest-labs/flux-3-image-klein".to_string(),
+                default_quantization: QuantizationMode::Bf16,
+                default_width: 1024,
+                default_height: 1024,
+                default_frames: None,
+                default_fps: None,
+                default_steps: 16,
+                default_guidance: 1.0,
+                default_flow_shift: Some(6.93_f32.ln()),
+                supported_tasks: vec![TaskType::TextToImage, TaskType::ImageToImage, TaskType::Edit],
+                supports_lora: true,
+                supports_mask: false,
+                supports_outpaint: false,
+                supports_video_mask: false,
+                supports_reference_images: true,
+                supports_audio: false,
+            },
+            // FLUX.3 Image Klein Base
+            ModelDescriptor {
+                handle: "flux3-image-klein-base".to_string(),
+                aliases: vec![
+                    "flux3-klein-base".to_string(),
+                    "flux-3-image-klein-base".to_string(),
+                    "black-forest-labs/flux-3-image-klein-base".to_string(),
+                ],
+                family: ModelFamily::Flux3,
+                default_repo_id: "black-forest-labs/flux-3-image-klein-base".to_string(),
+                default_quantization: QuantizationMode::Bf16,
+                default_width: 1024,
+                default_height: 1024,
+                default_frames: None,
+                default_fps: None,
+                default_steps: 50,
+                default_guidance: 4.0,
+                default_flow_shift: Some(6.93_f32.ln()),
+                supported_tasks: vec![TaskType::TextToImage, TaskType::ImageToImage, TaskType::Edit],
+                supports_lora: true,
+                supports_mask: false,
+                supports_outpaint: false,
+                supports_video_mask: false,
+                supports_reference_images: true,
+                supports_audio: false,
+            },
+            // Bonsai Image Ternary (2-bit)
+            ModelDescriptor {
+                handle: "bonsai-image-ternary".to_string(),
+                aliases: vec![
+                    "bonsai".to_string(),
+                    "bonsai-image".to_string(),
+                    "bonsai-ternary".to_string(),
+                    "prism-ml/bonsai-image-ternary-4b-mlx-2bit".to_string(),
+                ],
+                family: ModelFamily::Bonsai,
+                default_repo_id: "prism-ml/bonsai-image-ternary-4B-mlx-2bit".to_string(),
+                default_quantization: QuantizationMode::Mixed,
+                default_width: 1024,
+                default_height: 1024,
+                default_frames: None,
+                default_fps: None,
+                default_steps: 4,
+                default_guidance: 1.0,
+                default_flow_shift: None,
+                supported_tasks: vec![TaskType::TextToImage, TaskType::ImageToImage],
+                supports_lora: false,
+                supports_mask: false,
+                supports_outpaint: false,
+                supports_video_mask: false,
+                supports_reference_images: false,
+                supports_audio: false,
+            },
+            // Bonsai Image Binary (1-bit)
+            ModelDescriptor {
+                handle: "bonsai-image-binary".to_string(),
+                aliases: vec![
+                    "bonsai-binary".to_string(),
+                    "prism-ml/bonsai-image-binary-4b-mlx-1bit".to_string(),
+                ],
+                family: ModelFamily::Bonsai,
+                default_repo_id: "prism-ml/bonsai-image-binary-4B-mlx-1bit".to_string(),
+                default_quantization: QuantizationMode::Mixed,
+                default_width: 1024,
+                default_height: 1024,
+                default_frames: None,
+                default_fps: None,
+                default_steps: 4,
+                default_guidance: 1.0,
+                default_flow_shift: None,
+                supported_tasks: vec![TaskType::TextToImage, TaskType::ImageToImage],
+                supports_lora: false,
+                supports_mask: false,
+                supports_outpaint: false,
+                supports_video_mask: false,
+                supports_reference_images: false,
+                supports_audio: false,
+            },
             // Qwen-Image & Qwen-Edit
             ModelDescriptor {
                 handle: "qwen-image-edit".to_string(),
@@ -307,5 +416,81 @@ impl ModelRegistry {
 
     pub fn find(handle_or_repo: &str) -> Option<ModelDescriptor> {
         Self::all_models().into_iter().find(|m| m.matches(handle_or_repo))
+    }
+
+    /// Extract the identifying name for a model query.
+    ///
+    /// A local path is identified by its own final folder component, or—inside a Hugging Face
+    /// cache (`models--<org>--<name>` / `snapshots/<rev>/...`)—by `<org>/<name>`. A parent
+    /// directory never identifies a local model; aliases and `org/repo` IDs pass through unchanged.
+    pub fn identifying_name(model_name: &str) -> String {
+        let trimmed = model_name.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+
+        let is_local_path = trimmed.starts_with('/')
+            || trimmed.starts_with("./")
+            || trimmed.starts_with("../")
+            || trimmed.starts_with("~/")
+            || trimmed.contains('\\')
+            || trimmed.contains("models--")
+            || trimmed.split('/').count() > 2
+            || std::path::Path::new(trimmed).exists();
+
+        if !is_local_path {
+            return trimmed.to_string();
+        }
+
+        let parts: Vec<&str> = trimmed
+            .split(['/', '\\'])
+            .filter(|p| !p.is_empty() && *p != ".")
+            .collect();
+
+        for index in (0..parts.len()).rev() {
+            if let Some(rest) = parts[index].strip_prefix("models--") {
+                let repo_id = match rest.split_once("--") {
+                    Some((org, name)) => format!("{}/{}", org, name),
+                    None => rest.to_string(),
+                };
+                let below = &parts[index + 1..];
+                if below.is_empty() {
+                    return repo_id;
+                }
+                if below[0] == "snapshots" && below.len() >= 2 {
+                    if below.len() == 2 {
+                        return repo_id;
+                    }
+                    return format!("{}/{}", repo_id, below[2..].join("/"));
+                }
+                return repo_id;
+            }
+        }
+
+        parts.last().copied().unwrap_or(trimmed).to_string()
+    }
+
+    /// Return a clear refusal message for sibling FLUX.3 repositories that are not image checkpoints.
+    pub fn unsupported_flux3_name_message(model_name: &str) -> Option<String> {
+        let normalized = Self::identifying_name(model_name)
+            .to_lowercase()
+            .replace('\\', "/")
+            .replace("--", "/");
+        if normalized.contains("klein-pup") {
+            return Some(format!(
+                "{} is the FLUX.3 Image Klein prompt upsampler, a language model that rewrites prompts, not an image checkpoint. Use flux3-image-klein or flux3-image-klein-base to generate images.",
+                model_name
+            ));
+        }
+        if ["flux.3-dev", "flux-3-dev", "flux3-dev", "flux.3/dev"]
+            .iter()
+            .any(|tok| normalized.contains(tok))
+        {
+            return Some(format!(
+                "{} names FLUX.3 Dev, which is not released and has no configuration. Use flux3-image-klein or flux3-image-klein-base.",
+                model_name
+            ));
+        }
+        None
     }
 }

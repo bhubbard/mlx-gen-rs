@@ -24,8 +24,11 @@ pub struct GenerationRequest {
     pub flow_shift: Option<f32>,
     pub output_path: PathBuf,
     pub low_ram: bool,
+    pub stream_blocks: bool,
     pub json_events: bool,
 }
+
+pub const MAX_FLUX3_REFERENCES: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRoute {
@@ -38,12 +41,17 @@ pub struct ResolvedRoute {
     pub target_steps: u32,
     pub target_guidance: f32,
     pub flow_shift: Option<f32>,
+    pub stream_blocks: bool,
 }
 
 pub struct TaskRouter;
 
 impl TaskRouter {
     pub fn resolve(req: &GenerationRequest) -> Result<ResolvedRoute> {
+        if let Some(refusal) = ModelRegistry::unsupported_flux3_name_message(&req.model) {
+            return Err(MlxGenError::RouteResolution(refusal));
+        }
+
         let descriptor = ModelRegistry::find(&req.model).ok_or_else(|| {
             MlxGenError::RouteResolution(format!(
                 "Model '{}' not found in registry. Check `mlxgen capabilities` for supported models.",
@@ -65,9 +73,33 @@ impl TaskRouter {
         }
 
         // Validate required inputs
-        if inferred_task == TaskType::ImageToImage && req.images.is_empty() {
+        if (inferred_task == TaskType::ImageToImage || inferred_task == TaskType::Edit)
+            && descriptor.family == ModelFamily::Flux3
+        {
+            let total_refs = req.images.len() + req.reference_images.len();
+            if total_refs == 0 {
+                return Err(MlxGenError::RouteResolution(
+                    "FLUX.3 Image Klein edit/reference task requires 1 to 10 input/reference images.".to_string(),
+                ));
+            }
+            if total_refs > MAX_FLUX3_REFERENCES {
+                return Err(MlxGenError::RouteResolution(format!(
+                    "FLUX.3 Image Klein supports at most {} reference images (got {}).",
+                    MAX_FLUX3_REFERENCES, total_refs
+                )));
+            }
+        } else if inferred_task == TaskType::ImageToImage && req.images.is_empty() {
             return Err(MlxGenError::RouteResolution(
                 "Image-to-image task requires at least one --image input.".to_string(),
+            ));
+        }
+
+        if descriptor.family == ModelFamily::Flux3
+            && descriptor.handle == "flux3-image-klein"
+            && req.negative_prompt.is_some()
+        {
+            return Err(MlxGenError::RouteResolution(
+                "--negative-prompt is not supported on distilled flux3-image-klein (no classifier-free guidance branch); use flux3-image-klein-base or drop --negative-prompt.".to_string(),
             ));
         }
 
@@ -101,6 +133,7 @@ impl TaskRouter {
             target_steps,
             target_guidance,
             flow_shift,
+            stream_blocks: req.stream_blocks,
         })
     }
 
@@ -120,6 +153,13 @@ impl TaskRouter {
             }
             ModelFamily::Flux | ModelFamily::Flux2 | ModelFamily::ZImage | ModelFamily::Bonsai | ModelFamily::Ernie => {
                 if has_image {
+                    Ok(TaskType::ImageToImage)
+                } else {
+                    Ok(TaskType::TextToImage)
+                }
+            }
+            ModelFamily::Flux3 => {
+                if has_image || !req.reference_images.is_empty() {
                     Ok(TaskType::ImageToImage)
                 } else {
                     Ok(TaskType::TextToImage)
